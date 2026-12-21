@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.css';
-  import '../../../packages/i18n/fonts.css';
+  import chineseFonts from '../../../packages/i18n/fonts.css?url';
   import { initI18n } from '$lib/i18n';
   import type { LayoutData } from './$types';
   export let data: LayoutData;
@@ -8,9 +8,18 @@
   import Header from '$lib/components/Header.svelte';
   import Footer from '$lib/components/Footer.svelte';
   import { page } from '$app/stores';
+  import { beforeNavigate } from '$app/navigation';
+
+  beforeNavigate(({ to, type, willUnload }) => {
+    performance.clearMarks('astiango-search-start');
+    if (to?.route.id === '/search' && type !== 'popstate' && !willUnload) {
+      performance.mark('astiango-search-start');
+    }
+  });
 </script>
 
 <svelte:head>
+  {#if $locale === 'zh-CN'}<link rel="stylesheet" href={chineseFonts} />{/if}
   <title>{$t($page.data.globals?.title || 'AstianGO')}</title>
   <meta name="description" content={$t("A private, open and transparent search engine with an independent crawler and index.")} />
   <meta property="og:locale" content={$locale.replace("-", "_")} />
