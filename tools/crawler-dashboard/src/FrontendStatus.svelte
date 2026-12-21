@@ -31,6 +31,30 @@
 </section>
 {#if mode!=='queries'}
   <div class="frontend-charts"><article class="panel"><header><h3>{$t('Response time')}</h3><span>ms · {$t('Real searches')}</span></header><TimeChart points={(snapshot?.history??[]).map((r:any)=>({at:r.at,value:r.latency_ms}))} label="Response time" color="#326d50" /></article><article class="panel"><header><h3>{$t('Native CPU per query')}</h3><span>ms</span></header><TimeChart points={(snapshot?.history??[]).map((r:any)=>({at:r.at,value:r.cpu_ms}))} label="Native CPU per query" color="#596f87" /></article></div>
+  <section class="panel">
+    <header><h3>{$t('Time to first organic result')}</h3><span>p50 {number(snapshot?.first_result?.p50_ms)} ms · p95 {number(snapshot?.first_result?.p95_ms)} ms · {number(snapshot?.first_result?.samples)} {$t('Samples')}</span></header>
+    <TimeChart points={(snapshot?.history??[]).filter((row:any)=>Number.isFinite(row.first_result_ms)).map((row:any)=>({at:row.at,value:row.first_result_ms}))} label="Time to first organic result" color="#326d50" />
+  </section>
+  {#if snapshot?.sponsored_search?.some((row:any)=>row.searches>0)}
+    <section class="panel">
+      <header><h3>{$t('Sponsored search pilot')}</h3></header>
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th>{$t('Group')}</th><th>{$t('Observed searches')}</th><th>{$t('Searches with an organic click')}</th><th>p95 · ms</th></tr></thead>
+          <tbody>
+            {#each snapshot.sponsored_search as row}
+              <tr>
+                <th scope="row">{$t(row.cohort==='control'?'Ads disabled':'Ads eligible')}</th>
+                <td>{number(row.searches)}</td>
+                <td>{row.searches ? `${number(row.searches_with_organic_click)} / ${number(row.searches)} (${number(100*row.searches_with_organic_click/row.searches)}%)` : '—'}</td>
+                <td>{number(row.first_result.p95_ms)} · {number(row.first_result.samples)} {$t('Samples')}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
   <section class="panel cost"><header><h3>{$t('Cost of search')}</h3><span>{number(cost?.samples)} {$t('Samples')}</span></header><div><strong>{cost?.price_configured?`${money(cost.estimated_variable_cost)} ${cost.currency}`:$t('Rates not configured')}</strong><span>{$t('Variable estimate: native CPU and response bytes only.')}</span></div><p>{$t('Excludes idle capacity, RAM, storage, ingestion and frontend CPU.')}</p><p>{$t('Local diagnostics retain up to 256 queries for 24 hours. No IPs or cookies are recorded.')}</p></section>
 {/if}
 <section class="panel query-table"><header><h3>{$t('Search queries')}</h3><div><select aria-label={$t('Traffic')} bind:value={traffic} onchange={()=>{page=1;refresh();}}><option value="user">{$t('Real searches')}</option><option value="probe">{$t('Integration probes')}</option></select></div></header><p>{$t('Intent is a lexical inference, not a verified user objective.')}</p>

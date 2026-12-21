@@ -7,8 +7,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isBenchmarkReport } from "./benchmark-report.mjs";
 import { snapshotCache, paginate, aggregateMetrics } from "./observability.mjs";
 import { resourceSeries } from "./series.mjs";
-import { manualSeeds } from "./manual-seeds.mjs";
-import { manualCoverage } from "./manual-coverage.mjs";
 
 const appDirectory = dirname(fileURLToPath(import.meta.url));
 const contentTypes = {
@@ -69,10 +67,8 @@ export function createDashboardServer({
     try { return await searchReadPromise; } finally { searchReadPromise=null; }
   }
   const distRoot = resolve(distDirectory);
-  const observeManual = manualCoverage({directory:resolve(dirname(statePath),"control"),
-    indexRoot:resolve(dirname(indexingPath),"index"), searchStatusPath:resolve(appDirectory,"../../data/search-api/status.json"),
-    prioritySitesPath:resolve(appDirectory,"../../configs/crawler/priority-sites.json")});
-  const frontend = snapshotCache(resolve(appDirectory, "../../data/frontend/status.json"), 2 * 1024 * 1024, value => value.schema_version === 1 && value.component === "frontend" && Array.isArray(value.queries) && value.queries.length <= 256);
+  let observeManual;
+  const frontend = snapshotCache(process.env.FRONTEND_OBSERVATION_PATH || resolve(appDirectory, "../../data/frontend/status.json"), 2 * 1024 * 1024, value => value.schema_version === 1 && value.component === "frontend" && Array.isArray(value.queries) && value.queries.length <= 256);
   const observations = snapshotCache(statePath);
   const series = resourceSeries(seriesPath);
   const generations = snapshotCache(resolve(dirname(indexingPath), "index/generations/status.json"), 256 * 1024, value => value.version === 1 && Array.isArray(value.generations) && value.generations.length <= 32);
@@ -134,8 +130,22 @@ export function createDashboardServer({
       return;
     }
     if (pathname === "/api/crawler/seeds") {
-      try { const [status,value]=await manualSeeds(request,resolve(dirname(statePath),"control"),observeManual);respondJson(response,status,value); }
-      catch(error){respondJson(response,400,{error:error.message||"Manual admission failed"});}
+      try {
+        const [{ manualSeeds }, { manualCoverage }] = await Promise.all([
+          import("./manual-seeds.mjs"), import("./manual-coverage.mjs"),
+        ]);
+        const directory = resolve(dirname(statePath), "control");
+        observeManual ??= manualCoverage({
+          directory, indexRoot: resolve(dirname(indexingPath), "index"),
+          searchStatusPath: resolve(appDirectory, "../../data/search-api/status.json"),
+          prioritySitesPath: resolve(appDirectory, "../../configs/crawler/priority-sites.json"),
+        });
+        const [status, value] = await manualSeeds(request, directory, observeManual);
+        respondJson(response, status, value);
+      } catch (error) {
+        if (error.code === "ERR_MODULE_NOT_FOUND") respondJson(response, 503, { error: "Manual admission is unavailable." });
+        else respondJson(response, 400, { error: error.message || "Manual admission failed" });
+      }
       return;
     }
     if (pathname === "/api/frontend") {

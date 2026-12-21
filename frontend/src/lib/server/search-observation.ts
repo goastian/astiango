@@ -8,7 +8,8 @@ type QuerySample = {
   intentMethod: string; page: number; outcome: string; status: number; traffic: string;
   generation?: string; engineRequestId?: string; apiMs: number; nativeCpuMs?: number; allocatedBytes?: number;
   responseBytes?: number; results?: number; cache?: string; stagesMs?: Record<string, number>;
-  domReadyMs?: number; lcpMs?: number; cls?: number;
+  domReadyMs?: number; firstResultMs?: number; lcpMs?: number; cls?: number;
+  pilot?: 'control' | 'ads'; organicPositions?: number[];
 };
 type Observation = { rows: QuerySample[]; timer?: ReturnType<typeof setInterval>; flushing: boolean; error: string | null; ready: Promise<void>; started?: string; run?: string };
 const key = Symbol.for('astiango.frontend.observation.v1');
@@ -42,10 +43,23 @@ export async function recordSearch(row: Omit<QuerySample, 'at' | 'keywords' | 'i
 export function recordExperience(id: string, value: Record<string, unknown>) {
   const row = state.rows.find(row => row.id === id);
   if (!row) return;
-  for (const name of ['domReadyMs','lcpMs','cls'] as const) {
+  for (const name of ['domReadyMs','firstResultMs','lcpMs','cls'] as const) {
     const n = value[name];
     if (typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= (name === 'cls' ? 10 : 60000)) row[name] = n;
   }
+  const { pilot, organicPosition } = value;
+  if (row.traffic !== 'user' || row.page !== 1 || !row.results ||
+      (pilot !== 'control' && pilot !== 'ads') || (row.pilot && row.pilot !== pilot)) return;
+  row.pilot = pilot;
+  if (typeof organicPosition === 'number' && Number.isInteger(organicPosition) &&
+      organicPosition >= 1 && organicPosition <= row.results) {
+    row.organicPositions = [...new Set([...(row.organicPositions ?? []), organicPosition])];
+  }
+}
+
+function firstResultStats(rows: QuerySample[]) {
+  const samples = rows.flatMap(row => row.firstResultMs === undefined ? [] : [row.firstResultMs]);
+  return { samples: samples.length, p50_ms: percentile(samples, .5), p95_ms: percentile(samples, .95) };
 }
 async function flush() {
   if (state.flushing) return;
@@ -64,11 +78,19 @@ async function flush() {
       resources: { rss_bytes: process.memoryUsage().rss, heap_bytes: process.memoryUsage().heapUsed },
       window: { samples: window.length, qps: window.length/60,
         p50_ms: percentile(window.map(r=>r.apiMs),.5), p95_ms: percentile(window.map(r=>r.apiMs),.95), p99_ms: percentile(window.map(r=>r.apiMs),.99) },
+      first_result: firstResultStats(users),
+      sponsored_search: (['control', 'ads'] as const).map(cohort => {
+        const searches = users.filter(row => row.pilot === cohort);
+        return {
+          cohort, searches: searches.length, first_result: firstResultStats(searches),
+          searches_with_organic_click: searches.filter(row => row.organicPositions?.length).length,
+        };
+      }),
       cost: { samples: users.length, cpu_samples: users.filter(row=>Number.isFinite(row.nativeCpuMs)).length, byte_samples: users.filter(row=>Number.isFinite(row.responseBytes)).length, native_cpu_ms: sum('nativeCpuMs'), response_bytes: sum('responseBytes'),
         price_configured: priced, rates: priced ? rates : null, currency: env.SEARCH_PRICE_CURRENCY || 'USD',
         estimated_variable_cost: priced ? sum('nativeCpuMs')/3600000*rates.cpuHour + sum('responseBytes')/1073741824*rates.egressGiB : null,
         scope: 'native query CPU + API JSON bytes only; excludes idle readers, RAM, storage, ingestion, frontend CPU and browser' },
-      queries: state.rows, history: users.slice(-120).map(r=>({at:r.at,latency_ms:r.apiMs,cpu_ms:r.nativeCpuMs??0,bytes:r.responseBytes??0})) };
+      queries: state.rows, history: users.slice(-120).map(r=>({at:r.at,latency_ms:r.apiMs,first_result_ms:r.firstResultMs,cpu_ms:r.nativeCpuMs??0,bytes:r.responseBytes??0})) };
     await mkdir(dirname(path), { recursive: true });
     const temporary = `${path}.${process.pid}.tmp`;
     await writeFile(temporary, JSON.stringify(value));
